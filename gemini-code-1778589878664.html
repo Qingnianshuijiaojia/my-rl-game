@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>强化学习：智能方块找目标</title>
+    <style>
+        body { font-family: sans-serif; display: flex; flex-direction: column; align-items: center; background: #f0f2f5; }
+        canvas { border: 2px solid #333; background: #fff; margin: 20px; }
+        .controls { display: flex; gap: 10px; margin-bottom: 20px; }
+        button { padding: 10px 20px; cursor: pointer; border-radius: 5px; border: none; background: #007bff; color: white; }
+        button:hover { background: #0056b3; }
+        button:disabled { background: #ccc; }
+        .stats { font-size: 1.1em; font-weight: bold; color: #333; }
+        .info { max-width: 600px; text-align: center; color: #666; margin-top: 10px; }
+    </style>
+</head>
+<body>
+
+    <h2>强化学习：智能方块找目标 (Q-Learning)</h2>
+    
+    <div class="stats">训练次数 (Episodes): <span id="count">0</span></div>
+    
+    <canvas id="gameCanvas" width="400" height="400"></canvas>
+
+    <div class="controls">
+        <button id="startBtn">开始</button>
+        <button id="pauseBtn">暂停</button>
+        <button id="resetBtn">重置学习</button>
+    </div>
+
+    <div class="info">
+        蓝色：智能体 (Agent) | 绿色：目标 (Goal) | 红色：障碍物 (Trap)<br>
+        算法：Q-Learning | 学习目标：通过奖励机制自主学会避开红格到达绿格。
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const countDisplay = document.getElementById('count');
+        
+        // 游戏配置
+        const gridSize = 10;
+        const cellSize = canvas.width / gridSize;
+        let episodes = 0;
+        let running = false;
+        let animationId;
+
+        // 强化学习参数
+        let qTable = {}; // 存储状态动作值的字典
+        const alpha = 0.1;   // 学习率
+        const gamma = 0.9;   // 折扣因子
+        let epsilon = 0.2; // 探索率 (Epsilon-greedy)
+
+        // 状态定义
+        let agentPos = { x: 0, y: 0 };
+        const goalPos = { x: 9, y: 9 };
+        const traps = [{x:3,y:3}, {x:3,y:4}, {x:3,y:5}, {x:6,y:2}, {x:6,y:7}, {x:7,y:7}];
+
+        function getQ(state, action) {
+            return qTable[state] ? (qTable[state][action] || 0) : 0;
+        }
+
+        function setQ(state, action, value) {
+            if (!qTable[state]) qTable[state] = {};
+            qTable[state][action] = value;
+        }
+
+        function resetAgent() {
+            agentPos = { x: 0, y: 0 };
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // 画网格线
+            ctx.strokeStyle = "#eee";
+            for(let i=0; i<=gridSize; i++) {
+                ctx.moveTo(i*cellSize, 0); ctx.lineTo(i*cellSize, canvas.height);
+                ctx.moveTo(0, i*cellSize); ctx.lineTo(canvas.width, i*cellSize);
+            }
+            ctx.stroke();
+
+            // 画障碍物
+            ctx.fillStyle = "#ff4d4f";
+            traps.forEach(t => ctx.fillRect(t.x*cellSize, t.y*cellSize, cellSize, cellSize));
+
+            // 画目标
+            ctx.fillStyle = "#52c41a";
+            ctx.fillRect(goalPos.x*cellSize, goalPos.y*cellSize, cellSize, cellSize);
+
+            // 画智能体
+            ctx.fillStyle = "#1890ff";
+            ctx.fillRect(agentPos.x*cellSize, agentPos.y*cellSize, cellSize, cellSize);
+        }
+
+        function step() {
+            if (!running) return;
+
+            const state = `${agentPos.x},${agentPos.y}`;
+            const actions = ['up', 'down', 'left', 'right'];
+            let action;
+
+            // Epsilon-greedy 选择动作
+            if (Math.random() < epsilon) {
+                action = actions[Math.floor(Math.random() * actions.length)];
+            } else {
+                let maxQ = -Infinity;
+                action = actions[0];
+                actions.forEach(a => {
+                    const q = getQ(state, a);
+                    if (q > maxQ) { maxQ = q; action = a; }
+                });
+            }
+
+            // 执行动作
+            let nextPos = { ...agentPos };
+            if (action === 'up' && agentPos.y > 0) nextPos.y--;
+            if (action === 'down' && agentPos.y < gridSize - 1) nextPos.y++;
+            if (action === 'left' && agentPos.x > 0) nextPos.x--;
+            if (action === 'right' && agentPos.x < gridSize - 1) nextPos.x++;
+
+            // 奖励机制
+            let reward = -0.1; // 每走一步扣分，鼓励最短路径
+            let done = false;
+
+            if (nextPos.x === goalPos.x && nextPos.y === goalPos.y) {
+                reward = 10;
+                done = true;
+            } else if (traps.some(t => t.x === nextPos.x && t.y === nextPos.y)) {
+                reward = -5;
+                done = true;
+            }
+
+            // 更新 Q-table
+            const nextState = `${nextPos.x},${nextPos.y}`;
+            const maxNextQ = Math.max(...actions.map(a => getQ(nextState, a)));
+            const currentQ = getQ(state, action);
+            const newQ = currentQ + alpha * (reward + gamma * maxNextQ - currentQ);
+            setQ(state, action, newQ);
+
+            agentPos = nextPos;
+
+            if (done) {
+                episodes++;
+                countDisplay.innerText = episodes;
+                resetAgent();
+            }
+
+            draw();
+            setTimeout(() => { animationId = requestAnimationFrame(step); }, 20);
+        }
+
+        // 控制逻辑
+        document.getElementById('startBtn').onclick = () => { running = true; step(); };
+        document.getElementById('pauseBtn').onclick = () => { running = false; cancelAnimationFrame(animationId); };
+        document.getElementById('resetBtn').onclick = () => { 
+            qTable = {}; episodes = 0; countDisplay.innerText = 0; resetAgent(); draw(); 
+        };
+
+        draw(); // 初始化画布
+    </script>
+</body>
+</html>
